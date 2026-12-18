@@ -1,0 +1,1565 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>বাংলাদেশের জেলাভিত্তিক মানচিত্র (৬৪ জেলা) — Interactive Bangladesh Map</title>
+
+  <!-- Google Font: Hind Siliguri for crisp Bengali typography -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- D3.js v7 & TopoJSON Client v3 -->
+  <script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+  <script src="https://cdn.jsdelivr.net/npm/topojson-client@3"></script>
+
+  <style>
+    :root {
+      --bg-top: #e8f5f0;
+      --bg-bottom: #e6f2fa;
+      --district-default: #ffffff;
+      --district-hover: #e2e8f0;
+      --district-border: #64748b;
+      --district-muted: #e5e7eb;
+      --district-muted-border: #cbd5e1;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      width: 100%;
+      overflow: hidden;
+      font-family: 'Hind Siliguri', 'Noto Sans Bengali', system-ui, -apple-system, sans-serif;
+      background: radial-gradient(circle at 50% 35%, #f4fbf8 0%, var(--bg-top) 55%, var(--bg-bottom) 100%);
+      color: #0f172a;
+    }
+
+    /* Glassmorphic Top Toolbar */
+    .toolbar-glass {
+      background: rgba(255, 255, 255, 0.93);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border-bottom: 1px solid rgba(148, 163, 184, 0.32);
+      box-shadow: 0 4px 20px rgba(15, 23, 42, 0.06);
+    }
+
+    /* Floating Glass Cards */
+    .floating-glass {
+      background: rgba(255, 255, 255, 0.95);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      box-shadow: 0 10px 28px rgba(15, 23, 42, 0.12);
+    }
+
+    /* Map Container */
+    #map-container {
+      position: relative;
+      width: 100%;
+      flex: 1;
+      overflow: hidden;
+      touch-action: none;
+    }
+
+    #map-svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+      cursor: grab;
+      user-select: none;
+    }
+
+    #map-svg:active {
+      cursor: grabbing;
+    }
+
+    /* Subtle drop shadow behind Bangladesh silhouette */
+    #layer-districts {
+      filter: drop-shadow(0 8px 18px rgba(15, 23, 42, 0.11));
+    }
+
+    /* District polygons */
+    .map-district {
+      fill: var(--district-default);
+      stroke: var(--district-border);
+      stroke-width: 0.75px;
+      stroke-linejoin: round;
+      stroke-linecap: round;
+      vector-effect: non-scaling-stroke;
+      cursor: pointer;
+      transition: fill 0.2s ease, fill-opacity 0.2s ease, stroke 0.18s ease, stroke-width 0.18s ease;
+    }
+
+    .map-district:hover:not(.out-of-scope) {
+      fill: var(--district-hover);
+      stroke: #0f172a;
+      stroke-width: 1.35px;
+    }
+
+    .map-district.selected {
+      stroke: #0f172a;
+      stroke-width: 1.8px;
+    }
+
+    .map-district.out-of-scope {
+      fill: var(--district-muted);
+      fill-opacity: 0.55;
+      stroke: var(--district-muted-border);
+      stroke-width: 0.5px;
+      pointer-events: none;
+    }
+
+    /* District Labels */
+    .district-label {
+      font-family: 'Hind Siliguri', 'Noto Sans Bengali', sans-serif;
+      font-weight: 600;
+      fill: #1e293b;
+      text-anchor: middle;
+      dominant-baseline: central;
+      pointer-events: none;
+      paint-order: stroke;
+      stroke: rgba(255, 255, 255, 0.95);
+      stroke-width: 3px;
+      stroke-linejoin: round;
+      transition: opacity 0.15s ease;
+    }
+
+    .district-label.selected-label {
+      font-weight: 700;
+      fill: #0f172a;
+      stroke: rgba(255, 255, 255, 0.98);
+      stroke-width: 3.6px;
+    }
+
+    /* Graticule subtle grid lines */
+    .graticule {
+      fill: none;
+      stroke: rgba(71, 85, 105, 0.10);
+      stroke-width: 0.6px;
+      vector-effect: non-scaling-stroke;
+      pointer-events: none;
+    }
+
+    /* Color Swatch */
+    .swatch-btn {
+      width: 22px;
+      height: 22px;
+      border-radius: 9999px;
+      border: 2px solid rgba(255, 255, 255, 0.95);
+      box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.18);
+      cursor: pointer;
+      transition: transform 0.15s ease, box-shadow 0.15s ease;
+      flex-shrink: 0;
+    }
+
+    .swatch-btn:hover {
+      transform: scale(1.12);
+    }
+
+    .swatch-btn.active {
+      transform: scale(1.18);
+      box-shadow: 0 0 0 2px #0f172a;
+    }
+
+    /* Custom native color input */
+    .color-input-wrapper {
+      position: relative;
+      width: 24px;
+      height: 24px;
+      border-radius: 9999px;
+      overflow: hidden;
+      border: 1px solid rgba(15, 23, 42, 0.22);
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.6);
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .color-input-wrapper input[type="color"] {
+      position: absolute;
+      inset: -6px;
+      width: 38px;
+      height: 38px;
+      border: none;
+      padding: 0;
+      cursor: pointer;
+      background: transparent;
+    }
+
+    /* Division Pills horizontal scroll on mobile */
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+
+    /* Custom Scrollbar for dropdown */
+    .custom-scroll::-webkit-scrollbar {
+      width: 6px;
+    }
+    .custom-scroll::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    .custom-scroll::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 9999px;
+    }
+    .custom-scroll::-webkit-scrollbar-thumb:hover {
+      background: #94a3b8;
+    }
+
+    /* Hover Tooltip */
+    #tooltip {
+      position: fixed;
+      pointer-events: none;
+      z-index: 60;
+      opacity: 0;
+      transform: translate(-50%, -118%);
+      transition: opacity 0.12s ease;
+    }
+    #tooltip.visible {
+      opacity: 1;
+    }
+
+    /* Loading Spinner */
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+    .spinner {
+      animation: spin 0.9s linear infinite;
+    }
+  </style>
+</head>
+<body class="flex flex-col h-screen w-screen overflow-hidden">
+
+  <!-- Hidden file input for local GeoJSON/TopoJSON fallback -->
+  <input id="local-file-input" type="file" accept=".geojson,.json,.topojson" class="hidden" />
+
+  <!-- Top Control Bar -->
+  <header id="top-header" class="toolbar-glass z-40 w-full">
+    <!-- Row 1: Title & Main Controls -->
+    <div class="max-w-[1680px] mx-auto px-3 pt-2.5 pb-2 sm:px-5 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2.5">
+
+      <!-- Title Block -->
+      <div class="flex items-center justify-between gap-3">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <!-- Bangladesh Flag-inspired badge -->
+          <div class="w-9 h-9 rounded-xl bg-[#006a4e] flex items-center justify-center shadow-sm shrink-0 relative">
+            <span class="w-4 h-4 rounded-full bg-[#f42a41] block -ml-0.5"></span>
+          </div>
+          <div class="min-w-0">
+            <h1 class="text-base sm:text-lg font-bold text-slate-900 leading-tight truncate">বাংলাদেশের জেলাভিত্তিক মানচিত্র</h1>
+            <p class="text-[11px] sm:text-xs text-slate-500 leading-tight truncate">৬৪টি জেলা ও ৮টি বিভাগ • ক্লিক করে রং করুন</p>
+          </div>
+        </div>
+
+        <!-- Mobile Quick Clear -->
+        <button id="btn-clear-mobile" type="button" class="xl:hidden px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 transition shrink-0">
+          রিসেট
+        </button>
+      </div>
+
+      <!-- Controls Row -->
+      <div class="flex flex-wrap items-center gap-2">
+
+        <!-- Searchable District Combobox -->
+        <div class="relative w-full sm:w-56" id="district-combobox">
+          <div class="relative flex items-center">
+            <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35m0 0A7.5 7.5 0 1010.5 18a7.5 7.5 0 006.15-3.35z" />
+            </svg>
+            <input
+              id="district-search"
+              type="text"
+              autocomplete="off"
+              placeholder="জেলা বা বিভাগ খুঁজুন..."
+              class="w-full pl-9 pr-8 py-1.5 text-sm bg-white border border-slate-300 rounded-xl shadow-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/40 focus:border-emerald-500 transition placeholder:text-slate-400"
+            />
+            <button id="dropdown-toggle" type="button" aria-label="Toggle district list" class="absolute right-2 p-1 text-slate-400 hover:text-slate-700">
+              <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
+              </svg>
+            </button>
+          </div>
+          <ul id="district-dropdown-list" class="hidden absolute left-0 right-0 mt-1.5 max-h-64 overflow-y-auto custom-scroll bg-white border border-slate-200 rounded-xl shadow-xl z-50 py-1 text-sm"></ul>
+        </div>
+
+        <!-- Color Picker Swatches -->
+        <div class="flex items-center gap-1.5 bg-slate-50 border border-slate-200/80 rounded-xl px-2.5 py-1.5">
+          <span class="text-xs font-semibold text-slate-600 mr-0.5">রং:</span>
+          <div id="color-swatches" class="flex items-center gap-1.5"></div>
+          <div class="color-input-wrapper ml-0.5" title="নিজের পছন্দের রং নির্বাচন করুন">
+            <input id="custom-color-input" type="color" value="#10b981" aria-label="Custom color picker" />
+          </div>
+        </div>
+
+        <!-- Label Language Toggle -->
+        <div class="flex items-center bg-slate-100 border border-slate-200/80 rounded-xl p-0.5 text-xs font-medium">
+          <button data-lang="bn" type="button" class="lang-btn px-2.5 py-1.5 rounded-lg bg-white text-slate-900 shadow-sm transition">বাংলা</button>
+          <button data-lang="en" type="button" class="lang-btn px-2.5 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition">EN</button>
+          <button data-lang="none" type="button" class="lang-btn px-2.5 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition">লুকান</button>
+        </div>
+
+        <!-- Multi-select Toggle -->
+        <label class="flex items-center gap-1.5 cursor-pointer select-none text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200/80 rounded-xl px-2.5 py-1.5 hover:bg-slate-100 transition">
+          <input id="multi-select-toggle" type="checkbox" class="w-3.5 h-3.5 rounded text-emerald-600 focus:ring-emerald-500 border-slate-300" />
+          <span>একাধিক জেলা</span>
+        </label>
+
+        <!-- Auto Color by Division Button -->
+        <button id="btn-color-divisions" type="button" title="সব জেলাকে বিভাগের রঙে সাজান" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 transition">
+          <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M7 21a4 4 0 01-4-4V5a2 2 0 012-2h4a2 2 0 012 2v12a4 4 0 01-4 4zm0 0h12a2 2 0 002-2v-4a2 2 0 00-2-2h-2.343M11 7.343l1.657-1.657a2 2 0 012.828 0l2.829 2.829a2 2 0 010 2.828l-8.486 8.485M7 17h.01" />
+          </svg>
+          বিভাগ রং
+        </button>
+
+        <!-- Local GeoJSON Upload Trigger -->
+        <button id="btn-upload-file" type="button" title="কম্পিউটার থেকে GeoJSON/TopoJSON ফাইল লোড করুন" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200/80 transition">
+          <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M12 12V4m0 0l-3.5 3.5M12 4l3.5 3.5" />
+          </svg>
+          ফাইল
+        </button>
+
+        <!-- Clear Selection Button (Desktop) -->
+        <button id="btn-clear" type="button" class="hidden xl:inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-rose-50 text-slate-700 hover:text-rose-600 border border-slate-200/80 hover:border-rose-200 transition">
+          <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+          মুছে ফেলুন
+        </button>
+
+      </div>
+    </div>
+
+    <!-- Row 2: Division Filter Pills -->
+    <div class="border-t border-slate-200/60 bg-slate-50/70">
+      <div id="division-bar" class="max-w-[1680px] mx-auto px-3 py-1.5 sm:px-5 flex items-center gap-1.5 overflow-x-auto no-scrollbar"></div>
+    </div>
+  </header>
+
+  <!-- Main Map Canvas Area -->
+  <main id="map-container">
+    <svg id="map-svg" aria-label="Interactive 64 Districts Map of Bangladesh"></svg>
+
+    <!-- Status Pill (Top-Left of Map) -->
+    <div id="status-pill" class="hidden floating-glass fixed top-[128px] sm:top-[116px] left-4 z-20 rounded-full px-3 py-1 text-[11px] font-semibold text-slate-700 flex items-center gap-2">
+      <span id="status-dot" class="w-2 h-2 rounded-full bg-emerald-500"></span>
+      <span id="status-text"></span>
+    </div>
+
+    <!-- Loading Overlay -->
+    <div id="loading-overlay" class="absolute inset-0 z-30 flex flex-col items-center justify-center bg-emerald-50/90 backdrop-blur-sm">
+      <div class="w-10 h-10 rounded-full border-4 border-emerald-200 border-t-[#006a4e] spinner mb-3"></div>
+      <p class="text-base font-semibold text-slate-800">বাংলাদেশের ৬৪ জেলার মানচিত্র লোড হচ্ছে...</p>
+      <p class="text-xs text-slate-500 mt-1">অনুগ্রহ করে কিছুক্ষণ অপেক্ষা করুন</p>
+    </div>
+
+    <!-- Error Overlay (Hidden by default) -->
+    <div id="error-overlay" class="hidden absolute inset-0 z-30 flex flex-col items-center justify-center bg-slate-50/95 p-6 text-center">
+      <div class="w-12 h-12 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center mb-3">
+        <svg xmlns="http://www.w3.org/2000/svg" class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01M5.07 19h13.86c1.54 0 2.5-1.67 1.73-3L13.73 4c-.77-1.33-2.69-1.33-3.46 0L3.34 16c-.77 1.33.19 3 1.73 3z" />
+        </svg>
+      </div>
+      <h2 class="text-lg font-bold text-slate-900">মানচিত্রের ডেটা লোড করা যায়নি</h2>
+      <p id="error-message" class="text-sm text-slate-600 mt-1 max-w-md">
+        ইন্টারনেট সংযোগ বা সার্ভারের সমস্যার কারণে বাংলাদেশের জেলা বাউন্ডারি আনা যায়নি। পুনরায় চেষ্টা করুন অথবা আপনার কম্পিউটার থেকে একটি GeoJSON/TopoJSON ফাইল আপলোড করুন।
+      </p>
+      <div class="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+        <button id="btn-retry" type="button" class="px-4 py-2 rounded-xl bg-[#006a4e] hover:bg-emerald-800 text-white text-sm font-semibold shadow-sm transition">
+          আবার চেষ্টা করুন
+        </button>
+        <button id="btn-error-upload" type="button" class="px-4 py-2 rounded-xl bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 text-sm font-semibold shadow-sm transition">
+          GeoJSON ফাইল আপলোড করুন
+        </button>
+      </div>
+    </div>
+
+    <!-- Floating Info Card (Bottom-Left) -->
+    <aside id="info-card" class="hidden floating-glass fixed bottom-4 left-4 z-30 w-[calc(100vw-6rem)] max-w-xs rounded-2xl p-4 transition-all duration-200">
+      <div class="flex items-start justify-between gap-2">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <span id="info-color-dot" class="w-4 h-4 rounded-full border border-white shadow-sm shrink-0"></span>
+          <div class="min-w-0">
+            <h2 id="info-name-bn" class="text-lg font-bold text-slate-900 leading-tight truncate"></h2>
+            <p id="info-name-en" class="text-xs font-medium text-slate-500 leading-tight truncate"></p>
+          </div>
+        </div>
+        <button id="info-close" type="button" aria-label="Close info card" class="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition">
+          <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="mt-2.5 flex items-center justify-between gap-2">
+        <span id="info-division-badge" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border">
+          <span id="info-div-dot" class="w-2 h-2 rounded-full"></span>
+          <span id="info-division"></span>
+        </span>
+        <span id="info-old-name" class="text-[11px] text-slate-400 truncate"></span>
+      </div>
+
+      <div class="mt-3 pt-2.5 border-t border-slate-200/80 grid grid-cols-2 gap-2 text-xs">
+        <div class="bg-slate-50 rounded-xl p-2">
+          <span class="block text-slate-400 font-medium">বিভাগের মোট জেলা</span>
+          <span id="info-div-count" class="font-semibold text-slate-800 mt-0.5 block"></span>
+        </div>
+        <div class="bg-slate-50 rounded-xl p-2">
+          <span class="block text-slate-400 font-medium">মোট নির্বাচিত</span>
+          <span id="info-selected-count" class="font-semibold text-slate-800 mt-0.5 block"></span>
+        </div>
+      </div>
+
+      <div class="mt-3 flex items-center gap-2">
+        <button id="info-zoom-btn" type="button" class="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition">
+          <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M11 8v6m-3-3h6" />
+          </svg>
+          জুম করুন
+        </button>
+        <button id="info-paint-div-btn" type="button" title="এই বিভাগের সব জেলা একই রঙে রাঙান" class="px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold transition">
+          বিভাগ রং
+        </button>
+        <button id="info-deselect-btn" type="button" class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition">
+          বাদ দিন
+        </button>
+      </div>
+    </aside>
+
+    <!-- Floating Zoom Controls (Bottom-Right) -->
+    <div class="fixed bottom-4 right-4 z-30 flex flex-col gap-1.5">
+      <div class="floating-glass rounded-2xl p-1 flex flex-col gap-1">
+        <button id="zoom-in" type="button" title="বড় করুন" aria-label="Zoom in" class="w-9 h-9 rounded-xl flex items-center justify-center text-slate-700 hover:bg-slate-100 active:bg-slate-200 transition">
+          <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 6v12m6-6H6" />
+          </svg>
+        </button>
+        <div class="h-px bg-slate-200/80 mx-1.5"></div>
+        <button id="zoom-out" type="button" title="ছোট করুন" aria-label="Zoom out" class="w-9 h-9 rounded-xl flex items-center justify-center text-slate-700 hover:bg-slate-100 active:bg-slate-200 transition">
+          <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M18 12H6" />
+          </svg>
+        </button>
+      </div>
+
+      <button id="zoom-reset" type="button" title="রিসেট ভিউ" aria-label="Reset view" class="floating-glass rounded-2xl px-2.5 py-2 text-[11px] font-semibold text-slate-700 hover:bg-white active:bg-slate-100 transition flex items-center justify-center gap-1">
+        <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+        </svg>
+        রিসেট ভিউ
+      </button>
+    </div>
+
+    <!-- Hover Tooltip -->
+    <div id="tooltip" class="floating-glass rounded-xl px-3 py-1.5 text-center shadow-lg">
+      <div id="tooltip-bn" class="text-sm font-bold text-slate-900 leading-tight"></div>
+      <div id="tooltip-sub" class="text-[11px] text-slate-500 leading-tight"></div>
+    </div>
+  </main>
+
+  <script>
+    /**
+     * All 8 Divisions of Bangladesh (মোট ৬৪টি জেলা)
+     */
+    const DIVISIONS = {
+      dhaka:      { bn: 'ঢাকা',      en: 'Dhaka',      color: '#10b981', count: 13 },
+      chattogram: { bn: 'চট্টগ্রাম',  en: 'Chattogram', color: '#0ea5e9', count: 11 },
+      rajshahi:   { bn: 'রাজশাহী',   en: 'Rajshahi',   color: '#f59e0b', count: 8  },
+      khulna:     { bn: 'খুলনা',     en: 'Khulna',     color: '#14b8a6', count: 10 },
+      barishal:   { bn: 'বরিশাল',    en: 'Barishal',   color: '#8b5cf6', count: 6  },
+      sylhet:     { bn: 'সিলেট',     en: 'Sylhet',     color: '#22c55e', count: 4  },
+      rangpur:    { bn: 'রংপুর',     en: 'Rangpur',    color: '#ec4899', count: 8  },
+      mymensingh: { bn: 'ময়মনসিংহ', en: 'Mymensingh', color: '#f97316', count: 4  }
+    };
+
+    /**
+     * Complete dataset of all 64 districts of Bangladesh
+     * priority: 1 = show at default zoom, 2 = show at >= 1.45x zoom, 3 = show at >= 2.0x zoom
+     * (When filtering a single division, all districts in that division always show.)
+     */
+    const BD_DISTRICTS = {
+      // ঢাকা বিভাগ (১৩টি)
+      dhaka:       { bn: 'ঢাকা',        en: 'Dhaka',        division: 'dhaka', priority: 1, aliases: ['dhaka', 'dacca'] },
+      faridpur:    { bn: 'ফরিদপুর',     en: 'Faridpur',     division: 'dhaka', priority: 1, aliases: ['faridpur'] },
+      gazipur:     { bn: 'গাজীপুর',     en: 'Gazipur',      division: 'dhaka', priority: 2, aliases: ['gazipur', 'gajipur'] },
+      gopalganj:   { bn: 'গোপালগঞ্জ',   en: 'Gopalganj',    division: 'dhaka', priority: 2, aliases: ['gopalganj', 'gopalgonj'] },
+      kishoreganj: { bn: 'কিশোরগঞ্জ',   en: 'Kishoreganj',  division: 'dhaka', priority: 1, aliases: ['kishoreganj', 'kishoregonj', 'kishorganj', 'kishorgonj'] },
+      madaripur:   { bn: 'মাদারীপুর',   en: 'Madaripur',    division: 'dhaka', priority: 3, aliases: ['madaripur'] },
+      manikganj:   { bn: 'মানিকগঞ্জ',   en: 'Manikganj',    division: 'dhaka', priority: 3, aliases: ['manikganj', 'manikgonj'] },
+      munshiganj:  { bn: 'মুন্সীগঞ্জ',   en: 'Munshiganj',   division: 'dhaka', priority: 3, aliases: ['munshiganj', 'munshigonj', 'munsiganj'] },
+      narayanganj: { bn: 'নারায়ণগঞ্জ',  en: 'Narayanganj',  division: 'dhaka', priority: 3, aliases: ['narayanganj', 'narayangonj'] },
+      narsingdi:   { bn: 'নরসিংদী',     en: 'Narsingdi',    division: 'dhaka', priority: 2, aliases: ['narsingdi', 'narshingdi', 'narshindi', 'norshingdi'] },
+      rajbari:     { bn: 'রাজবাড়ী',    en: 'Rajbari',      division: 'dhaka', priority: 2, aliases: ['rajbari'] },
+      shariatpur:  { bn: 'শরীয়তপুর',   en: 'Shariatpur',   division: 'dhaka', priority: 2, aliases: ['shariatpur', 'sariatpur', 'shoriotpur'] },
+      tangail:     { bn: 'টাঙ্গাইল',    en: 'Tangail',      division: 'dhaka', priority: 1, aliases: ['tangail'] },
+
+      // চট্টগ্রাম বিভাগ (১১টি)
+      bandarban:    { bn: 'বান্দরবান',      en: 'Bandarban',    division: 'chattogram', priority: 1, aliases: ['bandarban', 'bandorban'] },
+      brahmanbaria: { bn: 'ব্রাহ্মণবাড়িয়া', en: 'Brahmanbaria', division: 'chattogram', priority: 2, aliases: ['brahmanbaria', 'brahamanbaria', 'bbaria', 'brahmanbariah'] },
+      chandpur:     { bn: 'চাঁদপুর',        en: 'Chandpur',     division: 'chattogram', priority: 2, aliases: ['chandpur', 'chadpur'] },
+      chattogram:   { bn: 'চট্টগ্রাম',       en: 'Chattogram',   division: 'chattogram', priority: 1, oldEn: 'Chittagong', aliases: ['chattogram', 'chittagong', 'chattagram', 'chittagang'] },
+      cumilla:      { bn: 'কুমিল্লা',        en: 'Cumilla',      division: 'chattogram', priority: 1, oldEn: 'Comilla', aliases: ['cumilla', 'comilla'] },
+      coxs_bazar:   { bn: 'কক্সবাজার',      en: "Cox's Bazar",  division: 'chattogram', priority: 1, aliases: ['coxsbazar', 'coxbazar', 'coxsbazaar'] },
+      feni:         { bn: 'ফেনী',           en: 'Feni',         division: 'chattogram', priority: 3, aliases: ['feni'] },
+      khagrachhari: { bn: 'খাগড়াছড়ি',     en: 'Khagrachhari', division: 'chattogram', priority: 1, aliases: ['khagrachhari', 'khagrachari', 'khagrachori', 'khagrachhadi'] },
+      lakshmipur:   { bn: 'লক্ষ্মীপুর',      en: 'Lakshmipur',   division: 'chattogram', priority: 2, aliases: ['lakshmipur', 'laxmipur', 'lokkhipur'] },
+      noakhali:     { bn: 'নোয়াখালী',      en: 'Noakhali',     division: 'chattogram', priority: 1, aliases: ['noakhali', 'nowakhali'] },
+      rangamati:    { bn: 'রাঙ্গামাটি',      en: 'Rangamati',    division: 'chattogram', priority: 1, aliases: ['rangamati', 'rangamatti'] },
+
+      // রাজশাহী বিভাগ (৮টি)
+      bogura:           { bn: 'বগুড়া',         en: 'Bogura',           division: 'rajshahi', priority: 1, oldEn: 'Bogra', aliases: ['bogura', 'bogra'] },
+      chapai_nawabganj: { bn: 'চাঁপাইনবাবগঞ্জ', en: 'Chapai Nawabganj', division: 'rajshahi', priority: 1, oldEn: 'Nawabganj', aliases: ['chapainawabganj', 'nawabganj', 'chapainobabganj', 'nowabganj', 'chapainawabgonj', 'nawabgonj'] },
+      joypurhat:        { bn: 'জয়পুরহাট',      en: 'Joypurhat',        division: 'rajshahi', priority: 2, aliases: ['joypurhat', 'jaipurhat'] },
+      naogaon:          { bn: 'নওগাঁ',          en: 'Naogaon',          division: 'rajshahi', priority: 1, aliases: ['naogaon', 'noagaon'] },
+      natore:           { bn: 'নাটোর',          en: 'Natore',           division: 'rajshahi', priority: 2, aliases: ['natore', 'nator'] },
+      pabna:            { bn: 'পাবনা',          en: 'Pabna',            division: 'rajshahi', priority: 1, aliases: ['pabna'] },
+      rajshahi:         { bn: 'রাজশাহী',        en: 'Rajshahi',         division: 'rajshahi', priority: 1, aliases: ['rajshahi'] },
+      sirajganj:        { bn: 'সিরাজগঞ্জ',      en: 'Sirajganj',        division: 'rajshahi', priority: 1, aliases: ['sirajganj', 'sirajgonj', 'shirajganj', 'shirajgonj'] },
+
+      // খুলনা বিভাগ (১০টি)
+      bagerhat:  { bn: 'বাগেরহাট',  en: 'Bagerhat',  division: 'khulna', priority: 1, aliases: ['bagerhat', 'bagerhaat'] },
+      chuadanga: { bn: 'চুয়াডাঙ্গা', en: 'Chuadanga', division: 'khulna', priority: 2, aliases: ['chuadanga'] },
+      jashore:   { bn: 'যশোর',      en: 'Jashore',   division: 'khulna', priority: 1, oldEn: 'Jessore', aliases: ['jashore', 'jessore'] },
+      jhenaidah: { bn: 'ঝিনাইদহ',   en: 'Jhenaidah', division: 'khulna', priority: 2, aliases: ['jhenaidah', 'jhenidah', 'jhinaidah', 'jhenaida'] },
+      khulna:    { bn: 'খুলনা',     en: 'Khulna',    division: 'khulna', priority: 1, aliases: ['khulna'] },
+      kushtia:   { bn: 'কুষ্টিয়া',   en: 'Kushtia',   division: 'khulna', priority: 1, aliases: ['kushtia', 'kustia'] },
+      magura:    { bn: 'মাগুরা',    en: 'Magura',    division: 'khulna', priority: 3, aliases: ['magura'] },
+      meherpur:  { bn: 'মেহেরপুর',  en: 'Meherpur',  division: 'khulna', priority: 3, aliases: ['meherpur'] },
+      narail:    { bn: 'নড়াইল',    en: 'Narail',    division: 'khulna', priority: 3, aliases: ['narail', 'norail'] },
+      satkhira:  { bn: 'সাতক্ষীরা',  en: 'Satkhira',  division: 'khulna', priority: 1, aliases: ['satkhira', 'sathkhira'] },
+
+      // বরিশাল বিভাগ (৬টি)
+      barguna:    { bn: 'বরগুনা',    en: 'Barguna',    division: 'barishal', priority: 2, aliases: ['barguna', 'borguna'] },
+      barishal:   { bn: 'বরিশাল',    en: 'Barishal',   division: 'barishal', priority: 1, oldEn: 'Barisal', aliases: ['barishal', 'barisal', 'borishal'] },
+      bhola:      { bn: 'ভোলা',      en: 'Bhola',      division: 'barishal', priority: 1, aliases: ['bhola'] },
+      jhalokati:  { bn: 'ঝালকাঠি',   en: 'Jhalokati',  division: 'barishal', priority: 3, aliases: ['jhalokati', 'jhalakati', 'jhalokathi', 'jhalakathi'] },
+      patuakhali: { bn: 'পটুয়াখালী', en: 'Patuakhali', division: 'barishal', priority: 1, aliases: ['patuakhali', 'potuakhali'] },
+      pirojpur:   { bn: 'পিরোজপুর',  en: 'Pirojpur',   division: 'barishal', priority: 2, aliases: ['pirojpur', 'perojpur'] },
+
+      // সিলেট বিভাগ (৪টি)
+      habiganj:    { bn: 'হবিগঞ্জ',     en: 'Habiganj',    division: 'sylhet', priority: 1, aliases: ['habiganj', 'habigonj', 'hobiganj'] },
+      moulvibazar: { bn: 'মৌলভীবাজার', en: 'Moulvibazar', division: 'sylhet', priority: 1, aliases: ['moulvibazar', 'maulvibazar', 'moulovibazar', 'moulavibazar'] },
+      sunamganj:   { bn: 'সুনামগঞ্জ',   en: 'Sunamganj',   division: 'sylhet', priority: 1, aliases: ['sunamganj', 'sunamgonj'] },
+      sylhet:      { bn: 'সিলেট',       en: 'Sylhet',      division: 'sylhet', priority: 1, aliases: ['sylhet', 'silet'] },
+
+      // রংপুর বিভাগ (৮টি)
+      dinajpur:    { bn: 'দিনাজপুর',   en: 'Dinajpur',    division: 'rangpur', priority: 1, aliases: ['dinajpur'] },
+      gaibandha:   { bn: 'গাইবান্ধা',   en: 'Gaibandha',   division: 'rangpur', priority: 1, aliases: ['gaibandha', 'gaibanda'] },
+      kurigram:    { bn: 'কুড়িগ্রাম',  en: 'Kurigram',    division: 'rangpur', priority: 1, aliases: ['kurigram'] },
+      lalmonirhat: { bn: 'লালমনিরহাট', en: 'Lalmonirhat', division: 'rangpur', priority: 2, aliases: ['lalmonirhat'] },
+      nilphamari:  { bn: 'নীলফামারী',  en: 'Nilphamari',  division: 'rangpur', priority: 2, aliases: ['nilphamari', 'nilfamari'] },
+      panchagarh:  { bn: 'পঞ্চগড়',     en: 'Panchagarh',  division: 'rangpur', priority: 1, aliases: ['panchagarh', 'panchagar', 'ponchogor'] },
+      rangpur:     { bn: 'রংপুর',      en: 'Rangpur',     division: 'rangpur', priority: 1, aliases: ['rangpur', 'rongpur'] },
+      thakurgaon:  { bn: 'ঠাকুরগাঁও',  en: 'Thakurgaon',  division: 'rangpur', priority: 2, aliases: ['thakurgaon', 'thakurgoan'] },
+
+      // ময়মনসিংহ বিভাগ (৪টি)
+      jamalpur:   { bn: 'জামালপুর',   en: 'Jamalpur',   division: 'mymensingh', priority: 1, aliases: ['jamalpur'] },
+      mymensingh: { bn: 'ময়মনসিংহ',  en: 'Mymensingh', division: 'mymensingh', priority: 1, aliases: ['mymensingh', 'moymonsingh'] },
+      netrokona:  { bn: 'নেত্রকোণা',  en: 'Netrokona',  division: 'mymensingh', priority: 1, aliases: ['netrokona', 'netrakona', 'netrokuna'] },
+      sherpur:    { bn: 'শেরপুর',     en: 'Sherpur',    division: 'mymensingh', priority: 2, aliases: ['sherpur'] }
+    };
+
+    // Normalize English/ASCII names for matching
+    function normalizeName(str) {
+      return String(str || '')
+        .toLowerCase()
+        .replace(/['’`\-_.,()]/g, ' ')
+        .replace(/\b(district|zila|zilla|division|sadar)\b/g, '')
+        .replace(/\s+/g, '')
+        .trim();
+    }
+
+    // Normalize Bengali Unicode variants (e.g., composed vs decomposed nukta characters)
+    function normalizeBn(str) {
+      return String(str || '')
+        .normalize('NFC')
+        .replace(/\u09AF\u09BC/g, '\u09DF') // য + ় -> য়
+        .replace(/\u09A1\u09BC/g, '\u09DC') // ড + ় -> ড়
+        .replace(/\u09A2\u09BC/g, '\u09DD') // ঢ + ় -> ঢ়
+        .replace(/\s+/g, '')
+        .trim();
+    }
+
+    // Fast lookup map: normalized English / Bengali names -> district ID
+    const ALIAS_TO_ID = new Map();
+    Object.entries(BD_DISTRICTS).forEach(([id, info]) => {
+      ALIAS_TO_ID.set(normalizeName(info.en), id);
+      ALIAS_TO_ID.set(normalizeBn(info.bn), id);
+      if (info.oldEn) ALIAS_TO_ID.set(normalizeName(info.oldEn), id);
+      (info.aliases || []).forEach(alias => {
+        ALIAS_TO_ID.set(normalizeName(alias), id);
+      });
+    });
+
+    // Bengali digit formatter
+    const BN_DIGITS = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'];
+    function toBnNum(num) {
+      return String(num).replace(/\d/g, d => BN_DIGITS[Number(d)]);
+    }
+
+    // Preset color swatches
+    const COLOR_SWATCHES = [
+      '#10b981', // Emerald
+      '#0ea5e9', // Sky
+      '#f59e0b', // Amber
+      '#f43f5e', // Rose
+      '#8b5cf6', // Violet
+      '#14b8a6', // Teal
+      '#ec4899', // Pink
+      '#f97316'  // Orange
+    ];
+
+    // DOM References
+    const dom = {
+      header: document.getElementById('top-header'),
+      mapContainer: document.getElementById('map-container'),
+      svg: document.getElementById('map-svg'),
+      fileInput: document.getElementById('local-file-input'),
+      searchInput: document.getElementById('district-search'),
+      dropdownToggle: document.getElementById('dropdown-toggle'),
+      dropdownList: document.getElementById('district-dropdown-list'),
+      combobox: document.getElementById('district-combobox'),
+      swatchesWrap: document.getElementById('color-swatches'),
+      customColorInput: document.getElementById('custom-color-input'),
+      multiSelectToggle: document.getElementById('multi-select-toggle'),
+      btnColorDivisions: document.getElementById('btn-color-divisions'),
+      btnUploadFile: document.getElementById('btn-upload-file'),
+      btnClear: document.getElementById('btn-clear'),
+      btnClearMobile: document.getElementById('btn-clear-mobile'),
+      divisionBar: document.getElementById('division-bar'),
+      statusPill: document.getElementById('status-pill'),
+      statusDot: document.getElementById('status-dot'),
+      statusText: document.getElementById('status-text'),
+      loadingOverlay: document.getElementById('loading-overlay'),
+      errorOverlay: document.getElementById('error-overlay'),
+      errorMessage: document.getElementById('error-message'),
+      btnRetry: document.getElementById('btn-retry'),
+      btnErrorUpload: document.getElementById('btn-error-upload'),
+      infoCard: document.getElementById('info-card'),
+      infoColorDot: document.getElementById('info-color-dot'),
+      infoNameBn: document.getElementById('info-name-bn'),
+      infoNameEn: document.getElementById('info-name-en'),
+      infoClose: document.getElementById('info-close'),
+      infoDivBadge: document.getElementById('info-division-badge'),
+      infoDivDot: document.getElementById('info-div-dot'),
+      infoDivision: document.getElementById('info-division'),
+      infoOldName: document.getElementById('info-old-name'),
+      infoDivCount: document.getElementById('info-div-count'),
+      infoSelectedCount: document.getElementById('info-selected-count'),
+      infoZoomBtn: document.getElementById('info-zoom-btn'),
+      infoPaintDivBtn: document.getElementById('info-paint-div-btn'),
+      infoDeselectBtn: document.getElementById('info-deselect-btn'),
+      zoomIn: document.getElementById('zoom-in'),
+      zoomOut: document.getElementById('zoom-out'),
+      zoomReset: document.getElementById('zoom-reset'),
+      tooltip: document.getElementById('tooltip'),
+      tooltipBn: document.getElementById('tooltip-bn'),
+      tooltipSub: document.getElementById('tooltip-sub')
+    };
+
+    // App State
+    const state = {
+      features: [],
+      featureById: new Map(),
+      selected: new Map(), // districtId -> hex color
+      activeColor: '#10b981',
+      activeDivision: 'all',
+      labelLang: 'bn',
+      multiSelect: false,
+      focusedId: null,
+      transform: d3.zoomIdentity,
+      projection: null,
+      pathGen: null,
+      zoomBehavior: null,
+      gRoot: null,
+      gDistricts: null,
+      gLabels: null
+    };
+
+    // Position status pill directly below the toolbar header (handles mobile line wrapping)
+    function positionStatusPill() {
+      const rect = dom.header.getBoundingClientRect();
+      dom.statusPill.style.top = `${Math.round(rect.bottom + 12)}px`;
+    }
+
+    function showStatus(text, isWarning = false) {
+      dom.statusText.textContent = text;
+      dom.statusDot.className = `w-2 h-2 rounded-full ${isWarning ? 'bg-amber-500' : 'bg-emerald-500'}`;
+      dom.statusPill.classList.remove('hidden');
+      positionStatusPill();
+    }
+
+    // Resolve district metadata from diverse GeoJSON/TopoJSON property schemas
+    function resolveDistrictMeta(props = {}, fallbackIdx = 0) {
+      const candidates = [
+        props.shapeName, props.ADM2_EN, props.NAME_2, props.district, props.DISTRICT,
+        props.DIST_NAME, props.dist_name, props.DT_NAME, props.ZILA_NAME,
+        props.NAME, props.name, props.VARNAME_2,
+        props.bn_name, props.NAME_BN, props.name_bn, props.BN_NAME, props.ADM2_BN, props.bn
+      ].filter(Boolean);
+
+      for (const raw of candidates) {
+        const keyEn = normalizeName(raw);
+        if (ALIAS_TO_ID.has(keyEn)) {
+          const id = ALIAS_TO_ID.get(keyEn);
+          return { id, ...BD_DISTRICTS[id] };
+        }
+        const keyBn = normalizeBn(raw);
+        if (ALIAS_TO_ID.has(keyBn)) {
+          const id = ALIAS_TO_ID.get(keyBn);
+          return { id, ...BD_DISTRICTS[id] };
+        }
+      }
+
+      // Secondary partial match for names like "Dhaka Zilla (Urban)"
+      for (const raw of candidates) {
+        const norm = normalizeName(raw);
+        if (!norm || norm.length < 4) continue;
+        for (const [alias, id] of ALIAS_TO_ID.entries()) {
+          if (alias.length >= 4 && (norm.includes(alias) || alias.includes(norm))) {
+            return { id, ...BD_DISTRICTS[id] };
+          }
+        }
+      }
+
+      const fallbackName = String(candidates[0] || `District ${fallbackIdx + 1}`);
+      const fallbackId = `custom_${normalizeName(fallbackName) || fallbackIdx}`;
+      const rawDiv = normalizeName(props.ADM1_EN || props.DIVISION || props.division || props.NAME_1 || props.div_name || '');
+      const divKey = Object.keys(DIVISIONS).find(k => rawDiv.includes(k)) || 'dhaka';
+      return {
+        id: fallbackId,
+        bn: fallbackName,
+        en: fallbackName,
+        division: divKey,
+        priority: 2
+      };
+    }
+
+    // Ensure polygon winding order works properly with D3's spherical geoBounds/fitExtent
+    function fixWindingIfNeeded(feature) {
+      if (!feature || !feature.geometry) return feature;
+      if (d3.geoArea(feature) <= Math.PI) return feature;
+
+      const clone = JSON.parse(JSON.stringify(feature));
+      const reverseRing = ring => ring.slice().reverse();
+      if (clone.geometry.type === 'Polygon') {
+        clone.geometry.coordinates = clone.geometry.coordinates.map(reverseRing);
+      } else if (clone.geometry.type === 'MultiPolygon') {
+        clone.geometry.coordinates = clone.geometry.coordinates.map(poly => poly.map(reverseRing));
+      }
+      return clone;
+    }
+
+    // Normalize GeoJSON or TopoJSON into an array of enriched features
+    function parseGeoData(raw) {
+      let features = [];
+      if (!raw) throw new Error('Empty map data');
+
+      if (raw.type === 'Topology' && raw.objects) {
+        const objectKeys = Object.keys(raw.objects);
+        if (!objectKeys.length) throw new Error('TopoJSON has no objects');
+        // Pick the object with the most geometries (typically the 64 districts layer)
+        let bestKey = objectKeys[0];
+        let maxCount = -1;
+        for (const key of objectKeys) {
+          const obj = raw.objects[key];
+          const count = obj && Array.isArray(obj.geometries) ? obj.geometries.length : 0;
+          if (count > maxCount) {
+            maxCount = count;
+            bestKey = key;
+          }
+        }
+        const fc = topojson.feature(raw, raw.objects[bestKey]);
+        features = fc.features || (fc.type === 'Feature' ? [fc] : []);
+      } else if (raw.type === 'FeatureCollection' && Array.isArray(raw.features)) {
+        features = raw.features;
+      } else if (raw.type === 'Feature') {
+        features = [raw];
+      } else if (Array.isArray(raw)) {
+        features = raw;
+      } else {
+        throw new Error('Unsupported GeoJSON/TopoJSON format');
+      }
+
+      const valid = features.filter(f => f && f.geometry && (f.geometry.type === 'Polygon' || f.geometry.type === 'MultiPolygon'));
+      if (!valid.length) throw new Error('No district polygons found in dataset');
+
+      const seen = new Map();
+      return valid.map((rawFeat, idx) => {
+        const feat = fixWindingIfNeeded(rawFeat);
+        const meta = resolveDistrictMeta(feat.properties || {}, idx);
+        let uid = meta.id;
+        if (seen.has(uid)) {
+          const c = seen.get(uid) + 1;
+          seen.set(uid, c);
+          uid = `${meta.id}_${c}`;
+        } else {
+          seen.set(uid, 1);
+        }
+        return {
+          ...feat,
+          properties: {
+            ...(feat.properties || {}),
+            _id: uid,
+            _baseId: meta.id,
+            _bn: meta.bn,
+            _en: meta.en,
+            _oldEn: meta.oldEn || '',
+            _division: meta.division,
+            _priority: meta.priority || 2
+          }
+        };
+      });
+    }
+
+    // Fetch JSON with timeout
+    async function fetchJsonWithTimeout(url, timeoutMs = 15000) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+      try {
+        const res = await fetch(url, { signal: ctrl.signal });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return await res.json();
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    // Try multiple authoritative Bangladesh ADM2 (64-district) sources
+    async function loadMapData() {
+      dom.loadingOverlay.classList.remove('hidden');
+      dom.errorOverlay.classList.add('hidden');
+
+      const directUrls = [
+        {
+          label: 'geoBoundaries (jsDelivr CDN)',
+          url: 'https://cdn.jsdelivr.net/gh/wmgeolab/geoBoundaries@main/releaseData/gbOpen/BGD/ADM2/geoBoundaries-BGD-ADM2_simplified.geojson'
+        },
+        {
+          label: 'geoBoundaries (GitHub)',
+          url: 'https://raw.githubusercontent.com/wmgeolab/geoBoundaries/main/releaseData/gbOpen/BGD/ADM2/geoBoundaries-BGD-ADM2_simplified.geojson'
+        },
+        {
+          label: 'geoBoundaries Full (GitHub)',
+          url: 'https://raw.githubusercontent.com/wmgeolab/geoBoundaries/main/releaseData/gbOpen/BGD/ADM2/geoBoundaries-BGD-ADM2.geojson'
+        }
+      ];
+
+      // 1) Try geoBoundaries live API first to resolve the latest canonical URL
+      try {
+        const meta = await fetchJsonWithTimeout('https://www.geoboundaries.org/api/current/gbOpen/BGD/ADM2/', 10000);
+        const apiGeoUrl = meta && (meta.simplifiedGeometryGeoJSON || meta.gjDownloadURL);
+        if (apiGeoUrl) {
+          directUrls.unshift({ label: 'geoBoundaries API', url: apiGeoUrl });
+        }
+      } catch (_) {
+        // Proceed straight to direct fallback mirrors
+      }
+
+      let lastErr = null;
+      for (const source of directUrls) {
+        try {
+          const data = await fetchJsonWithTimeout(source.url, 18000);
+          const features = parseGeoData(data);
+          applyLoadedFeatures(features, source.label);
+          return;
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+
+      dom.loadingOverlay.classList.add('hidden');
+      dom.errorOverlay.classList.remove('hidden');
+      if (lastErr) {
+        console.error('Failed to load Bangladesh boundary data:', lastErr);
+      }
+    }
+
+    function applyLoadedFeatures(features, sourceLabel) {
+      state.features = features;
+      state.featureById.clear();
+      features.forEach(f => state.featureById.set(f.properties._id, f));
+
+      // Remove selections that no longer exist in newly uploaded file
+      for (const key of Array.from(state.selected.keys())) {
+        if (!state.featureById.has(key)) state.selected.delete(key);
+      }
+      if (state.focusedId && !state.featureById.has(state.focusedId)) {
+        state.focusedId = null;
+        dom.infoCard.classList.add('hidden');
+      }
+
+      dom.loadingOverlay.classList.add('hidden');
+      dom.errorOverlay.classList.add('hidden');
+
+      buildDropdownList(dom.searchInput.value);
+      renderMap();
+      updateSelectionStyles();
+
+      const matched = features.filter(f => Boolean(BD_DISTRICTS[f.properties._baseId])).length;
+      const isPartial = matched < features.length;
+      showStatus(
+        `${toBnNum(features.length)}টি জেলা লোড হয়েছে${sourceLabel ? ` • ${sourceLabel}` : ''}`,
+        isPartial
+      );
+    }
+
+    // Compute clean label anchor (for MultiPolygons like Bhola/Khulna/Cox's Bazar, use the largest landmass)
+    function getBestCentroid(feature) {
+      if (feature.geometry.type === 'Polygon') {
+        return state.pathGen.centroid(feature);
+      }
+      let bestArea = -1;
+      let bestCentroid = state.pathGen.centroid(feature);
+      for (const coords of feature.geometry.coordinates) {
+        const sub = { type: 'Feature', geometry: { type: 'Polygon', coordinates: coords } };
+        const area = state.pathGen.area(sub);
+        if (area > bestArea) {
+          bestArea = area;
+          const c = state.pathGen.centroid(sub);
+          if (!Number.isNaN(c[0]) && !Number.isNaN(c[1])) bestCentroid = c;
+        }
+      }
+      return bestCentroid;
+    }
+
+    function renderMap() {
+      const width = dom.mapContainer.clientWidth || window.innerWidth;
+      const height = dom.mapContainer.clientHeight || (window.innerHeight - dom.header.offsetHeight);
+
+      const svg = d3.select(dom.svg)
+        .attr('viewBox', `0 0 ${width} ${height}`);
+      svg.selectAll('*').remove();
+
+      const fc = { type: 'FeatureCollection', features: state.features };
+      const padX = Math.max(24, width * 0.05);
+      const padY = Math.max(24, height * 0.05);
+
+      state.projection = d3.geoMercator().fitExtent([[padX, padY], [width - padX, height - padY]], fc);
+      state.pathGen = d3.geoPath(state.projection);
+
+      const gRoot = svg.append('g').attr('id', 'map-root');
+      state.gRoot = gRoot;
+
+      // Subtle latitude/longitude grid lines
+      const graticule = d3.geoGraticule().step([1, 1]);
+      gRoot.append('g')
+        .attr('id', 'layer-graticule')
+        .append('path')
+        .datum(graticule())
+        .attr('class', 'graticule')
+        .attr('d', state.pathGen);
+
+      // District polygons
+      const gDistricts = gRoot.append('g').attr('id', 'layer-districts');
+      state.gDistricts = gDistricts;
+
+      gDistricts.selectAll('path.map-district')
+        .data(state.features, d => d.properties._id)
+        .join('path')
+        .attr('class', 'map-district')
+        .attr('data-id', d => d.properties._id)
+        .attr('d', state.pathGen)
+        .on('click', (event, d) => {
+          event.stopPropagation();
+          handleDistrictClick(d.properties._id);
+        })
+        .on('pointerenter', (event, d) => {
+          if (event.pointerType === 'touch') return;
+          showTooltip(event, d.properties);
+        })
+        .on('pointermove', (event, d) => {
+          if (event.pointerType === 'touch') return;
+          moveTooltip(event);
+        })
+        .on('pointerleave', () => hideTooltip());
+
+      // District labels
+      const gLabels = gRoot.append('g').attr('id', 'layer-labels');
+      state.gLabels = gLabels;
+
+      gLabels.selectAll('text.district-label')
+        .data(state.features, d => d.properties._id)
+        .join('text')
+        .attr('class', 'district-label')
+        .attr('x', d => getBestCentroid(d)[0])
+        .attr('y', d => getBestCentroid(d)[1])
+        .text(d => getLabelText(d.properties));
+
+      // Clicking empty canvas clears dropdown & tooltip
+      svg.on('click', () => {
+        dom.dropdownList.classList.add('hidden');
+      });
+
+      // Zoom & Pan behavior
+      state.zoomBehavior = d3.zoom()
+        .scaleExtent([0.85, 16])
+        .translateExtent([[-width * 0.6, -height * 0.6], [width * 1.6, height * 1.6]])
+        .on('zoom', event => {
+          state.transform = event.transform;
+          gRoot.attr('transform', state.transform);
+          updateLabels();
+        });
+
+      svg.call(state.zoomBehavior);
+      // Restore transform cleanly on resize
+      state.transform = d3.zoomIdentity;
+      svg.call(state.zoomBehavior.transform, d3.zoomIdentity);
+
+      applyDivisionFilter(false);
+      updateSelectionStyles();
+      updateLabels();
+    }
+
+    function getLabelText(props) {
+      return state.labelLang === 'en' ? props._en : props._bn;
+    }
+
+    function updateLabels() {
+      if (!state.gLabels) return;
+      const k = state.transform.k || 1;
+      const baseFontSize = Math.max(8, Math.min(11.5, (dom.mapContainer.clientWidth || 800) / 85));
+      const fontSize = baseFontSize / Math.pow(k, 0.72);
+      const strokeW = 3 / Math.pow(k, 0.85);
+
+      state.gLabels.selectAll('text.district-label')
+        .text(d => getLabelText(d.properties))
+        .style('font-size', `${fontSize}px`)
+        .style('stroke-width', `${strokeW}px`)
+        .style('opacity', d => {
+          if (state.labelLang === 'none') return 0;
+          const p = d.properties;
+          const isSelected = state.selected.has(p._id);
+          const inDiv = state.activeDivision === 'all' || p._division === state.activeDivision;
+
+          if (!inDiv) return 0;
+          if (isSelected || p._id === state.focusedId) return 1;
+          if (state.activeDivision !== 'all') return 0.96;
+
+          const prio = p._priority || 2;
+          if (prio === 1) return 0.92;
+          if (prio === 2 && k >= 1.45) return 0.92;
+          if (prio === 3 && k >= 2.0) return 0.92;
+          return 0;
+        })
+        .classed('selected-label', d => state.selected.has(d.properties._id) || d.properties._id === state.focusedId);
+    }
+
+    function updateSelectionStyles() {
+      if (!state.gDistricts) return;
+      state.gDistricts.selectAll('path.map-district')
+        .classed('selected', d => state.selected.has(d.properties._id))
+        .style('fill', d => {
+          const inDiv = state.activeDivision === 'all' || d.properties._division === state.activeDivision;
+          if (!inDiv) return null; // Keep muted CSS fill
+          return state.selected.get(d.properties._id) || null;
+        });
+
+      updateLabels();
+      if (state.focusedId && state.featureById.has(state.focusedId)) {
+        updateInfoCard(state.focusedId);
+      }
+    }
+
+    function handleDistrictClick(districtId, opts = {}) {
+      const feature = state.featureById.get(districtId);
+      if (!feature) return;
+      const props = feature.properties;
+
+      if (state.activeDivision !== 'all' && props._division !== state.activeDivision) {
+        if (!opts.allowSwitchDivision) return;
+        state.activeDivision = 'all';
+        updateDivisionPillsUI();
+        applyDivisionFilter(false);
+      }
+
+      if (state.multiSelect) {
+        const existingColor = state.selected.get(districtId);
+        if (!opts.forceSelect && existingColor && existingColor.toLowerCase() === state.activeColor.toLowerCase()) {
+          state.selected.delete(districtId);
+          state.focusedId = state.selected.size ? Array.from(state.selected.keys()).pop() : null;
+        } else {
+          state.selected.set(districtId, state.activeColor);
+          state.focusedId = districtId;
+        }
+      } else {
+        const isOnlySame =
+          !opts.forceSelect &&
+          state.selected.size === 1 &&
+          state.selected.has(districtId) &&
+          state.selected.get(districtId).toLowerCase() === state.activeColor.toLowerCase();
+
+        state.selected.clear();
+        if (isOnlySame) {
+          state.focusedId = null;
+        } else {
+          state.selected.set(districtId, state.activeColor);
+          state.focusedId = districtId;
+        }
+      }
+
+      updateSelectionStyles();
+      if (state.focusedId) {
+        updateInfoCard(state.focusedId);
+      } else {
+        dom.infoCard.classList.add('hidden');
+      }
+    }
+
+    function updateInfoCard(districtId) {
+      const feature = state.featureById.get(districtId);
+      if (!feature) {
+        dom.infoCard.classList.add('hidden');
+        return;
+      }
+
+      const p = feature.properties;
+      const div = DIVISIONS[p._division] || { bn: p._division, en: p._division, color: '#64748b', count: 0 };
+      const activeFill = state.selected.get(districtId) || state.activeColor;
+
+      dom.infoColorDot.style.backgroundColor = activeFill;
+      dom.infoNameBn.textContent = p._bn;
+      dom.infoNameEn.textContent = p._en;
+      dom.infoDivision.textContent = `${div.bn} বিভাগ (${div.en})`;
+      dom.infoDivDot.style.backgroundColor = div.color;
+      dom.infoDivBadge.style.backgroundColor = `${div.color}18`;
+      dom.infoDivBadge.style.borderColor = `${div.color}55`;
+      dom.infoDivBadge.style.color = '#0f172a';
+      dom.infoOldName.textContent = p._oldEn ? `পূর্বনাম: ${p._oldEn}` : '';
+      dom.infoDivCount.textContent = `${toBnNum(div.count)}টি জেলা`;
+      dom.infoSelectedCount.textContent = `${toBnNum(state.selected.size)}টি`;
+
+      dom.infoCard.classList.remove('hidden');
+    }
+
+    // Smoothly zoom to a GeoJSON bounds (single feature or array of features)
+    function zoomToFeatures(features, padFactor = 0.65) {
+      if (!features.length || !state.zoomBehavior || !state.pathGen) return;
+      const width = dom.mapContainer.clientWidth || window.innerWidth;
+      const height = dom.mapContainer.clientHeight || window.innerHeight;
+
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      features.forEach(f => {
+        const [[fx0, fy0], [fx1, fy1]] = state.pathGen.bounds(f);
+        if (fx0 < x0) x0 = fx0;
+        if (fy0 < y0) y0 = fy0;
+        if (fx1 > x1) x1 = fx1;
+        if (fy1 > y1) y1 = fy1;
+      });
+
+      if (!Number.isFinite(x0) || !Number.isFinite(y0)) return;
+
+      const dx = Math.max(12, x1 - x0);
+      const dy = Math.max(12, y1 - y0);
+      const cx = (x0 + x1) / 2;
+      const cy = (y0 + y1) / 2;
+      const scale = Math.max(0.95, Math.min(8, padFactor / Math.max(dx / width, dy / height)));
+      const tx = width / 2 - scale * cx;
+      const ty = height / 2 - scale * cy;
+
+      d3.select(dom.svg)
+        .transition()
+        .duration(650)
+        .call(state.zoomBehavior.transform, d3.zoomIdentity.translate(tx, ty).scale(scale));
+    }
+
+    function resetView() {
+      if (!state.zoomBehavior) return;
+      d3.select(dom.svg)
+        .transition()
+        .duration(550)
+        .call(state.zoomBehavior.transform, d3.zoomIdentity);
+    }
+
+    // Tooltip
+    function showTooltip(event, props) {
+      const div = DIVISIONS[props._division];
+      dom.tooltipBn.textContent = props._bn;
+      dom.tooltipSub.textContent = div ? `${props._en} • ${div.bn} বিভাগ` : props._en;
+      moveTooltip(event);
+      dom.tooltip.classList.add('visible');
+    }
+
+    function moveTooltip(event) {
+      const pad = 16;
+      const x = Math.max(pad + 50, Math.min(window.innerWidth - pad - 50, event.clientX));
+      const y = Math.max(pad + 45, event.clientY);
+      dom.tooltip.style.left = `${x}px`;
+      dom.tooltip.style.top = `${y}px`;
+    }
+
+    function hideTooltip() {
+      dom.tooltip.classList.remove('visible');
+    }
+
+    // Build Color Swatches
+    function buildSwatches() {
+      dom.swatchesWrap.innerHTML = '';
+      COLOR_SWATCHES.forEach(color => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `swatch-btn ${color === state.activeColor ? 'active' : ''}`;
+        btn.style.backgroundColor = color;
+        btn.title = color;
+        btn.setAttribute('aria-label', `Color ${color}`);
+        btn.addEventListener('click', () => setActiveColor(color));
+        dom.swatchesWrap.appendChild(btn);
+      });
+    }
+
+    function setActiveColor(hex) {
+      state.activeColor = hex;
+      dom.customColorInput.value = hex;
+      dom.swatchesWrap.querySelectorAll('.swatch-btn').forEach(btn => {
+        btn.classList.toggle('active', btn.title.toLowerCase() === hex.toLowerCase());
+      });
+    }
+
+    // Build Division Filter Pills
+    function buildDivisionBar() {
+      dom.divisionBar.innerHTML = '';
+
+      const allBtn = document.createElement('button');
+      allBtn.type = 'button';
+      allBtn.dataset.div = 'all';
+      allBtn.className = 'div-pill shrink-0 inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border transition';
+      allBtn.textContent = 'সব বিভাগ (৬৪)';
+      allBtn.addEventListener('click', () => {
+        state.activeDivision = 'all';
+        updateDivisionPillsUI();
+        applyDivisionFilter(true);
+      });
+      dom.divisionBar.appendChild(allBtn);
+
+      Object.entries(DIVISIONS).forEach(([key, info]) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.dataset.div = key;
+        btn.className = 'div-pill shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border transition';
+
+        const dot = document.createElement('span');
+        dot.className = 'w-2 h-2 rounded-full shrink-0';
+        dot.style.backgroundColor = info.color;
+
+        const text = document.createElement('span');
+        text.textContent = `${info.bn} (${toBnNum(info.count)})`;
+
+        btn.appendChild(dot);
+        btn.appendChild(text);
+        btn.addEventListener('click', () => {
+          state.activeDivision = state.activeDivision === key ? 'all' : key;
+          updateDivisionPillsUI();
+          applyDivisionFilter(true);
+        });
+        dom.divisionBar.appendChild(btn);
+      });
+
+      updateDivisionPillsUI();
+    }
+
+    function updateDivisionPillsUI() {
+      dom.divisionBar.querySelectorAll('.div-pill').forEach(btn => {
+        const key = btn.dataset.div;
+        const active = key === state.activeDivision;
+        if (active) {
+          btn.classList.add('bg-slate-900', 'text-white', 'border-slate-900', 'shadow-sm');
+          btn.classList.remove('bg-white', 'text-slate-700', 'border-slate-200', 'hover:bg-slate-100');
+        } else {
+          btn.classList.remove('bg-slate-900', 'text-white', 'border-slate-900', 'shadow-sm');
+          btn.classList.add('bg-white', 'text-slate-700', 'border-slate-200', 'hover:bg-slate-100');
+        }
+      });
+    }
+
+    function applyDivisionFilter(shouldZoom = true) {
+      if (!state.gDistricts) return;
+      state.gDistricts.selectAll('path.map-district')
+        .classed('out-of-scope', d => state.activeDivision !== 'all' && d.properties._division !== state.activeDivision);
+
+      updateSelectionStyles();
+
+      if (shouldZoom) {
+        if (state.activeDivision === 'all') {
+          resetView();
+        } else {
+          const subset = state.features.filter(f => f.properties._division === state.activeDivision);
+          zoomToFeatures(subset, 0.72);
+        }
+      }
+    }
+
+    // Searchable District Combobox
+    function getSearchItems() {
+      if (state.features.length) {
+        return state.features
+          .map(f => ({
+            id: f.properties._id,
+            baseId: f.properties._baseId,
+            bn: f.properties._bn,
+            en: f.properties._en,
+            oldEn: f.properties._oldEn || '',
+            division: f.properties._division
+          }))
+          .sort((a, b) => a.bn.localeCompare(b.bn, 'bn'));
+      }
+      return Object.entries(BD_DISTRICTS)
+        .map(([id, info]) => ({ id, baseId: id, ...info }))
+        .sort((a, b) => a.bn.localeCompare(b.bn, 'bn'));
+    }
+
+    function buildDropdownList(query = '') {
+      const q = query.trim();
+      const qLower = normalizeName(q);
+      const qBn = normalizeBn(q);
+
+      const items = getSearchItems().filter(item => {
+        if (!q) return true;
+        const div = DIVISIONS[item.division];
+        const base = BD_DISTRICTS[item.baseId];
+        const aliases = base && base.aliases ? base.aliases : [];
+        return (
+          normalizeBn(item.bn).includes(qBn) ||
+          normalizeName(item.en).includes(qLower) ||
+          (item.oldEn && normalizeName(item.oldEn).includes(qLower)) ||
+          (div && (normalizeBn(div.bn).includes(qBn) || normalizeName(div.en).includes(qLower))) ||
+          aliases.some(a => normalizeName(a).includes(qLower))
+        );
+      });
+
+      dom.dropdownList.innerHTML = '';
+      if (!items.length) {
+        const empty = document.createElement('li');
+        empty.className = 'px-3 py-2 text-xs text-slate-400 text-center';
+        empty.textContent = 'কোনো জেলা পাওয়া যায়নি';
+        dom.dropdownList.appendChild(empty);
+        return;
+      }
+
+      items.forEach(item => {
+        const div = DIVISIONS[item.division];
+        const li = document.createElement('li');
+        li.className = 'px-3 py-1.5 hover:bg-emerald-50 cursor-pointer flex items-center justify-between gap-2 transition';
+
+        const left = document.createElement('div');
+        left.className = 'min-w-0';
+        const bnEl = document.createElement('div');
+        bnEl.className = 'font-semibold text-slate-800 text-sm leading-tight truncate';
+        bnEl.textContent = item.bn;
+        const enEl = document.createElement('div');
+        enEl.className = 'text-[11px] text-slate-500 leading-tight truncate';
+        enEl.textContent = item.oldEn ? `${item.en} (${item.oldEn})` : item.en;
+        left.appendChild(bnEl);
+        left.appendChild(enEl);
+
+        const badge = document.createElement('span');
+        badge.className = 'shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold border';
+        badge.textContent = div ? div.bn : item.division;
+        if (div) {
+          badge.style.backgroundColor = `${div.color}16`;
+          badge.style.borderColor = `${div.color}44`;
+          badge.style.color = '#0f172a';
+        }
+
+        li.appendChild(left);
+        li.appendChild(badge);
+        li.addEventListener('click', () => {
+          dom.searchInput.value = item.bn;
+          dom.dropdownList.classList.add('hidden');
+          const feat = state.featureById.get(item.id);
+          if (feat) {
+            handleDistrictClick(item.id, { forceSelect: true, allowSwitchDivision: true });
+            zoomToFeatures([feat], 0.55);
+          }
+        });
+        dom.dropdownList.appendChild(li);
+      });
+    }
+
+    // Color all districts according to their division color
+    function colorAllByDivision() {
+      if (!state.features.length) return;
+      state.multiSelect = true;
+      dom.multiSelectToggle.checked = true;
+      state.features.forEach(f => {
+        const div = DIVISIONS[f.properties._division];
+        if (div) state.selected.set(f.properties._id, div.color);
+      });
+      updateSelectionStyles();
+      if (state.focusedId) updateInfoCard(state.focusedId);
+      showStatus(`সকল জেলা ${toBnNum(Object.keys(DIVISIONS).length)}টি বিভাগের রঙে সাজানো হয়েছে`);
+    }
+
+    function clearAllSelections() {
+      state.selected.clear();
+      state.focusedId = null;
+      state.activeDivision = 'all';
+      dom.searchInput.value = '';
+      dom.infoCard.classList.add('hidden');
+      updateDivisionPillsUI();
+      applyDivisionFilter(true);
+      updateSelectionStyles();
+    }
+
+    // Event Wiring
+    function bindEvents() {
+      // Custom color picker
+      dom.customColorInput.addEventListener('input', e => setActiveColor(e.target.value));
+
+      // Label language switcher
+      document.querySelectorAll('.lang-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.labelLang = btn.dataset.lang;
+          document.querySelectorAll('.lang-btn').forEach(b => {
+            const active = b === btn;
+            b.classList.toggle('bg-white', active);
+            b.classList.toggle('text-slate-900', active);
+            b.classList.toggle('shadow-sm', active);
+            b.classList.toggle('text-slate-600', !active);
+          });
+          updateLabels();
+        });
+      });
+
+      // Multi-select checkbox
+      dom.multiSelectToggle.addEventListener('change', e => {
+        state.multiSelect = e.target.checked;
+      });
+
+      // Auto-color by division
+      dom.btnColorDivisions.addEventListener('click', colorAllByDivision);
+
+      // Clear buttons
+      dom.btnClear.addEventListener('click', clearAllSelections);
+      dom.btnClearMobile.addEventListener('click', clearAllSelections);
+
+      // Combobox search & toggle
+      dom.searchInput.addEventListener('focus', () => {
+        buildDropdownList(dom.searchInput.value);
+        dom.dropdownList.classList.remove('hidden');
+      });
+      dom.searchInput.addEventListener('input', e => {
+        buildDropdownList(e.target.value);
+        dom.dropdownList.classList.remove('hidden');
+      });
+      dom.searchInput.addEventListener('keydown', e => {
+        if (e.key === 'Escape') {
+          dom.dropdownList.classList.add('hidden');
+        } else if (e.key === 'Enter') {
+          const first = dom.dropdownList.querySelector('li');
+          if (first && !first.textContent.includes('পাওয়া যায়নি')) first.click();
+        }
+      });
+      dom.dropdownToggle.addEventListener('click', () => {
+        const isHidden = dom.dropdownList.classList.contains('hidden');
+        if (isHidden) {
+          buildDropdownList(dom.searchInput.value);
+          dom.dropdownList.classList.remove('hidden');
+          dom.searchInput.focus();
+        } else {
+          dom.dropdownList.classList.add('hidden');
+        }
+      });
+      document.addEventListener('click', e => {
+        if (!dom.combobox.contains(e.target)) {
+          dom.dropdownList.classList.add('hidden');
+        }
+      });
+
+      // Zoom Controls
+      dom.zoomIn.addEventListener('click', () => {
+        if (!state.zoomBehavior) return;
+        d3.select(dom.svg).transition().duration(260).call(state.zoomBehavior.scaleBy, 1.45);
+      });
+      dom.zoomOut.addEventListener('click', () => {
+        if (!state.zoomBehavior) return;
+        d3.select(dom.svg).transition().duration(260).call(state.zoomBehavior.scaleBy, 1 / 1.45);
+      });
+      dom.zoomReset.addEventListener('click', resetView);
+
+      // Info Card Actions
+      dom.infoClose.addEventListener('click', () => {
+        dom.infoCard.classList.add('hidden');
+      });
+      dom.infoZoomBtn.addEventListener('click', () => {
+        if (!state.focusedId) return;
+        const feat = state.featureById.get(state.focusedId);
+        if (feat) zoomToFeatures([feat], 0.52);
+      });
+      dom.infoPaintDivBtn.addEventListener('click', () => {
+        if (!state.focusedId) return;
+        const feat = state.featureById.get(state.focusedId);
+        if (!feat) return;
+        const divKey = feat.properties._division;
+        state.multiSelect = true;
+        dom.multiSelectToggle.checked = true;
+        state.features
+          .filter(f => f.properties._division === divKey)
+          .forEach(f => state.selected.set(f.properties._id, state.activeColor));
+        updateSelectionStyles();
+      });
+      dom.infoDeselectBtn.addEventListener('click', () => {
+        if (!state.focusedId) return;
+        state.selected.delete(state.focusedId);
+        state.focusedId = state.selected.size ? Array.from(state.selected.keys()).pop() : null;
+        updateSelectionStyles();
+        if (!state.focusedId) dom.infoCard.classList.add('hidden');
+      });
+
+      // Retry & Local GeoJSON/TopoJSON Upload
+      dom.btnRetry.addEventListener('click', loadMapData);
+      dom.btnUploadFile.addEventListener('click', () => dom.fileInput.click());
+      dom.btnErrorUpload.addEventListener('click', () => dom.fileInput.click());
+      dom.fileInput.addEventListener('change', async e => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        try {
+          const text = await file.text();
+          const parsed = JSON.parse(text);
+          const features = parseGeoData(parsed);
+          applyLoadedFeatures(features, file.name);
+        } catch (err) {
+          dom.errorMessage.textContent = `ফাইলটি পড়া যায়নি (${err.message})। অনুগ্রহ করে একটি সঠিক GeoJSON বা TopoJSON ফাইল নির্বাচন করুন।`;
+          dom.errorOverlay.classList.remove('hidden');
+        } finally {
+          dom.fileInput.value = '';
+        }
+      });
+
+      // Responsive Resize
+      let resizeTimer = null;
+      window.addEventListener('resize', () => {
+        positionStatusPill();
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(() => {
+          if (state.features.length) renderMap();
+        }, 180);
+      });
+    }
+
+    // Boot
+    function init() {
+      buildSwatches();
+      buildDivisionBar();
+      bindEvents();
+      positionStatusPill();
+      loadMapData();
+    }
+
+    init();
+  </script>
+</body>
+</html>
